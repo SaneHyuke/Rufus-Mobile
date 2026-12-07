@@ -93,14 +93,14 @@ Workflow: `.github/workflows/android-ci.yml`
 Workflow: `.github/workflows/android-release.yml`
 
 - Dispara **somente** por tag `android-vX.Y.Z`.
-- Valida que a tag corresponde ao `versionName` em `android/app/build.gradle.kts`.
-- Exige secrets de assinatura (não commitar keystore):
+- Valida que a tag corresponde ao `versionName`/`versionCode` em `android/app/build.gradle.kts`.
+- Usa secrets de assinatura (não commitar keystore):
   - `ANDROID_KEYSTORE_BASE64`
   - `ANDROID_KEYSTORE_PASSWORD`
   - `ANDROID_KEY_ALIAS`
   - `ANDROID_KEY_PASSWORD`
-- Falha com mensagem clara se a tag/versão/secrets estiverem incorretos.
-- Gera APK de release assinado, checksum SHA-256 e publica GitHub Release.
+- Se a assinatura estiver configurada: gera APK release assinado, checksum SHA-256 e publica GitHub Release.
+- Se a assinatura **não** estiver configurada: gera APK release **não assinado** apenas como artefato de inspeção (nomeado `UNSIGNED-NOT-FOR-DISTRIBUTION`), emite aviso claro e **não** publica GitHub Release. Esse artefato não é pronto para distribuição.
 
 ### Como publicar uma release (com autorização do mantenedor)
 

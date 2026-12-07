@@ -49,7 +49,8 @@ jobs:
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "Tag validada: $TAG (versionCode=$VERSION_CODE)"
 
-      - name: Validate signing configuration
+      - name: Check signing configuration
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -61,21 +62,16 @@ jobs:
           missing=0
           for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [[ -z "${!v:-}" ]]; then
-              echo "::error::Secret obrigatório ausente: $v"
+              echo "::warning::Secret de assinatura ausente: $v"
               missing=1
             fi
           done
           if [[ "$missing" -ne 0 ]]; then
-            cat <<'MSG'
-          ::error::Configuração de assinatura ausente. A release não será publicada.
-          Configure os secrets do repositório:
-            - ANDROID_KEYSTORE_BASE64: keystore em base64 (sem commitar o arquivo)
-            - ANDROID_KEYSTORE_PASSWORD: senha do keystore
-            - ANDROID_KEY_ALIAS: alias da chave
-            - ANDROID_KEY_PASSWORD: senha da chave
-          O APK de debug da CI serve apenas para revisão. Não distribua APK assinado com chave de exemplo.
-          MSG
-            exit 1
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Assinatura não configurada. Será gerado APK NÃO ASSINADO apenas para inspeção. Não está pronto para distribuição e nenhuma GitHub Release será publicada."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Configuração de assinatura detectada."
           fi
 
       - name: Set up JDK 17
@@ -114,6 +110,7 @@ jobs:
           "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Decode keystore
+        if: steps.signing.outputs.configured == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         shell: bash
@@ -125,13 +122,20 @@ jobs:
           echo "RUFUS_KEYSTORE_PATH=$RUNNER_TEMP/rufus-signing/release.keystore" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
+        if: steps.signing.outputs.configured == 'true'
         env:
           RUFUS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           RUFUS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RUFUS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
 
-      - name: Collect release APK
+      - name: Build unsigned release APK (not for distribution)
+        if: steps.signing.outputs.configured != 'true'
+        run: |
+          echo "::warning::Gerando APK de release NÃO ASSINADO. Este artefato não deve ser distribuído."
+          gradle :app:assembleRelease --stacktrace
+
+      - name: Collect APK
         id: apk
         shell: bash
         working-directory: .
@@ -142,9 +146,14 @@ jobs:
             echo "::error::APK de release não encontrado."
             exit 1
           fi
-          OUT="rufus-mobile-${VERSION_NAME}+${VERSION_CODE}-release.apk"
+          if [[ "${{ steps.signing.outputs.configured }}" == "true" ]]; then
+            OUT="rufus-mobile-${VERSION_NAME}+${VERSION_CODE}-release-signed.apk"
+          else
+            OUT="rufus-mobile-${VERSION_NAME}+${VERSION_CODE}-release-UNSIGNED-NOT-FOR-DISTRIBUTION.apk"
+          fi
           cp "$APK" "$OUT"
           echo "name=$OUT" >> "$GITHUB_OUTPUT"
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
 
       - name: Generate checksums
         shell: bash
@@ -153,7 +162,18 @@ jobs:
           set -euo pipefail
           sha256sum "${{ steps.apk.outputs.name }}" > "${{ steps.apk.outputs.name }}.sha256"
 
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: |
+            ${{ steps.apk.outputs.name }}
+            ${{ steps.apk.outputs.name }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish GitHub Release
+        if: steps.signing.outputs.configured == 'true'
         uses: softprops/action-gh-release@v2
         with:
           name: Rufus Mobile ${{ env.VERSION_NAME }}
@@ -174,3 +194,19 @@ jobs:
             - A gravação apaga todos os dados da unidade USB selecionada.
             - Modo suportado: gravação bruta (DD) para imagens compatíveis. ISOs do Windows podem exigir tratamento especial não implementado.
             - Verifique o SHA-256 antes de instalar.
+
+      - name: Warn about missing signing
+        if: steps.signing.outputs.configured != 'true'
+        shell: bash
+        run: |
+          cat <<'MSG'
+          Assinatura não configurada. O APK gerado é NÃO ASSINADO e foi publicado apenas como artifact de inspeção.
+          Nenhuma GitHub Release foi publicada.
+          Para publicar uma release assinada, configure os secrets:
+            - ANDROID_KEYSTORE_BASE64
+            - ANDROID_KEYSTORE_PASSWORD
+            - ANDROID_KEY_ALIAS
+            - ANDROID_KEY_PASSWORD
+          Depois reexecute o workflow.
+          MSG
+          echo "::warning::APK não assinado gerado apenas como artefato. Release não publicada."
