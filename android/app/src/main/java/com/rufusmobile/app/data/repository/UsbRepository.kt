@@ -65,9 +65,9 @@ class UsbRepository(private val context: Context) {
     }
 
     fun deviceEvents(): Flow<UsbEvent> = callbackFlow {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                val action = intent?.action ?: return
+        val handleIntent: (Intent?) -> Unit = { intent ->
+            val action = intent?.action
+            if (action != null) {
                 val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
                 } else {
@@ -84,19 +84,36 @@ class UsbRepository(private val context: Context) {
                 }
             }
         }
-        val filter = IntentFilter().apply {
+        val systemReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) = handleIntent(intent)
+        }
+        val permissionReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) = handleIntent(intent)
+        }
+        val systemFilter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
-            addAction(ACTION_USB_PERMISSION)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            context.registerReceiver(receiver, filter)
-        }
+        val permissionFilter = IntentFilter(ACTION_USB_PERMISSION)
+
+        androidx.core.content.ContextCompat.registerReceiver(
+            context,
+            systemReceiver,
+            systemFilter,
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+        )
+        androidx.core.content.ContextCompat.registerReceiver(
+            context,
+            permissionReceiver,
+            permissionFilter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         // Emit initial snapshot trigger
         trySend(UsbEvent.Refresh)
-        awaitClose { try { context.unregisterReceiver(receiver) } catch (_: Exception) {} }
+        awaitClose {
+            try { context.unregisterReceiver(systemReceiver) } catch (_: Exception) {}
+            try { context.unregisterReceiver(permissionReceiver) } catch (_: Exception) {}
+        }
     }.distinctUntilChanged()
 
     sealed class UsbEvent {
