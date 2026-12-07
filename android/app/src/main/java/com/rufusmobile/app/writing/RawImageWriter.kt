@@ -35,106 +35,123 @@ data class WriteOutcome(
 class RawImageWriter(private val context: Context) {
 
     fun write(request: WriteRequest): Flow<WriteProgressState> = flow {
-        emit(WriteProgressState.Preparing("Abrindo conexão com a unidade USB…"))
+        val logs = mutableListOf<com.rufusmobile.app.domain.model.WriteLogLine>()
+        fun log(msg: String) { logs.add(com.rufusmobile.app.domain.model.WriteLogLine(System.currentTimeMillis(), msg)); if (logs.size > 200) logs.removeAt(0) }
+        fun snapshot() = logs.toList()
 
-        val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-        val connection = usbManager.openDevice(request.usbDevice)
-            ?: throw IOException("Não foi possível abrir o dispositivo USB. Verifique a permissão.")
+        val power = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val wakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "RufusMobile:Write")
+        wakeLock.setReferenceCounted(false)
 
-        val triple = UsbMassStorageClient.findMassStorageInterface(request.usbDevice)
-            ?: throw IOException("Nenhuma interface de armazenamento em massa (USB Mass Storage) foi encontrada neste dispositivo.")
-
-        val client = UsbMassStorageClient(connection, triple.first, triple.second, triple.third)
         try {
-            emit(WriteProgressState.Preparing("Inicializando unidade USB (SCSI)…"))
-            client.init()
+            wakeLock.acquire(60 * 60 * 1000L) // safety cap 60 min
+            log("Iniciando: modo gravação bruta (DD).")
+            emit(WriteProgressState.Preparing("Abrindo conexão com a unidade USB…", snapshot()))
 
-            val deviceCapacity = client.capacityBytes
-            if (deviceCapacity <= 0) throw IOException("Capacidade da unidade inválida.")
-            if (request.imageSizeBytes > deviceCapacity) {
-                throw IOException("A imagem (${formatBytesSimple(request.imageSizeBytes)}) é maior que a unidade (${formatBytesSimple(deviceCapacity)}).")
-            }
+            val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+            val connection = usbManager.openDevice(request.usbDevice)
+                ?: throw IOException("Não foi possível abrir o dispositivo USB. Verifique a permissão.")
 
-            val blockSize = client.blockSize
-            val totalBytes = request.imageSizeBytes
-            val totalBlocks = ((totalBytes + blockSize - 1) / blockSize).toInt()
+            val triple = UsbMassStorageClient.findMassStorageInterface(request.usbDevice)
+                ?: throw IOException("Nenhuma interface de armazenamento em massa (USB Mass Storage) foi encontrada neste dispositivo.")
 
-            // Write
-            emit(WriteProgressState.Preparing("Iniciando gravação bruta (DD). Todos os dados da unidade serão apagados…"))
-            val buffer = ByteArray(blockSize * 1024) // 1024 blocks per chunk (usually 512KB)
-            var bytesWritten = 0L
-            var lba = 0
-            val startMs = System.currentTimeMillis()
+            val client = UsbMassStorageClient(connection, triple.first, triple.second, triple.third)
+            try {
+                log("Abrindo interface USB mass storage...")
+                emit(WriteProgressState.Preparing("Inicializando unidade USB (SCSI)…", snapshot()))
+                client.init()
+                log("Dispositivo pronto. Bloco=${client.blockSize} bytes, capacidade=${formatBytesSimple(client.capacityBytes)}")
 
-            context.contentResolver.openInputStream(request.imageUri).use { raw ->
-                val input = raw ?: throw IOException("Não foi possível abrir a imagem selecionada.")
-                while (bytesWritten < totalBytes) {
-                    currentCoroutineContext().ensureActive()
-                    val remaining = (totalBytes - bytesWritten).toInt().coerceAtMost(buffer.size)
-                    val read = readFully(input, buffer, remaining)
-                    if (read <= 0) throw IOException("A imagem terminou antes do esperado.")
+                val deviceCapacity = client.capacityBytes
+                if (deviceCapacity <= 0) throw IOException("Capacidade da unidade inválida.")
+                if (request.imageSizeBytes > deviceCapacity) {
+                    throw IOException("A imagem (${formatBytesSimple(request.imageSizeBytes)}) é maior que a unidade (${formatBytesSimple(deviceCapacity)}).")
+                }
 
-                    // pad last block to full block size
-                    val toWrite = if (read % blockSize != 0) {
-                        val padded = ((read / blockSize) + 1) * blockSize
-                        for (i in read until padded) buffer[i] = 0
-                        padded
-                    } else read
+                val blockSize = client.blockSize
+                val totalBytes = request.imageSizeBytes
+                log("Tamanho da imagem: ${formatBytesSimple(totalBytes)}")
 
-                    var offset = 0
-                    while (offset < toWrite) {
+                emit(WriteProgressState.Preparing("Iniciando gravação bruta (DD). Todos os dados da unidade serão apagados…", snapshot()))
+                val buffer = ByteArray(blockSize * 1024)
+                var bytesWritten = 0L
+                var lba = 0
+                val startMs = System.currentTimeMillis()
+
+                context.contentResolver.openInputStream(request.imageUri).use { raw ->
+                    val input = raw ?: throw IOException("Não foi possível abrir a imagem selecionada.")
+                    while (bytesWritten < totalBytes) {
                         currentCoroutineContext().ensureActive()
-                        val chunkBlocks = ((toWrite - offset) / blockSize).coerceAtMost(1024)
-                        client.writeBlocks(lba, chunkBlocks, buffer, offset)
-                        val chunkBytes = chunkBlocks * blockSize
-                        offset += chunkBytes
-                        lba += chunkBlocks
+                        val remaining = (totalBytes - bytesWritten).toInt().coerceAtMost(buffer.size)
+                        val read = readFully(input, buffer, remaining)
+                        if (read <= 0) throw IOException("A imagem terminou antes do esperado.")
+
+                        val toWrite = if (read % blockSize != 0) {
+                            val padded = ((read / blockSize) + 1) * blockSize
+                            for (i in read until padded) buffer[i] = 0
+                            padded
+                        } else read
+
+                        var offset = 0
+                        while (offset < toWrite) {
+                            currentCoroutineContext().ensureActive()
+                            val chunkBlocks = ((toWrite - offset) / blockSize).coerceAtMost(1024)
+                            client.writeBlocks(lba, chunkBlocks, buffer, offset)
+                            val chunkBytes = chunkBlocks * blockSize
+                            offset += chunkBytes
+                            lba += chunkBlocks
+                        }
+
+                        bytesWritten += read
+                        val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1)
+                        val bps = (bytesWritten * 1000L / elapsedMs)
+                        val eta = if (bps > 0) ((totalBytes - bytesWritten) / bps) else null
+                        emit(WriteProgressState.Writing(bytesWritten, totalBytes, bps, eta, snapshot()))
                     }
-
-                    bytesWritten += read
-                    val elapsedSec = ((System.currentTimeMillis() - startMs).coerceAtLeast(1)) / 1000.0
-                    val bps = (bytesWritten / elapsedSec).toLong()
-                    emit(WriteProgressState.Writing(bytesWritten, totalBytes, bps))
                 }
-            }
 
-            emit(WriteProgressState.Preparing("Sincronizando gravação…"))
-            client.syncCache()
+                log("Gravação concluída. Sincronizando...")
+                emit(WriteProgressState.Preparing("Sincronizando gravação…", snapshot()))
+                client.syncCache()
+                log("Sincronização concluída.")
 
-            var verification = VerificationResult.NOT_REQUESTED
-            if (request.verifyAfterWrite) {
-                emit(WriteProgressState.Preparing("Iniciando verificação dos dados gravados…"))
-                verification = verify(client, request.imageUri, totalBytes) { readBytes ->
-                    emit(WriteProgressState.Verifying(readBytes, totalBytes))
+                var verification = VerificationResult.NOT_REQUESTED
+                if (request.verifyAfterWrite) {
+                    log("Iniciando verificação...")
+                    emit(WriteProgressState.Preparing("Iniciando verificação dos dados gravados…", snapshot()))
+                    verification = verify(client, request.imageUri, totalBytes) { readBytes ->
+                        emit(WriteProgressState.Verifying(readBytes, totalBytes, snapshot()))
+                    }
+                    when (verification) {
+                        VerificationResult.PASSED -> {
+                            log("Verificação: OK (dados conferem).")
+                            emit(WriteProgressState.Finished(true, "Gravação concluída e verificada com sucesso.", bytesWritten, verification, snapshot()))
+                        }
+                        VerificationResult.FAILED -> {
+                            log("Verificação: FALHOU (dados diferentes).")
+                            emit(WriteProgressState.Finished(false, "A gravação terminou, mas a verificação falhou: os dados lidos não conferem.", bytesWritten, verification, snapshot()))
+                        }
+                        else -> {
+                            log("Verificação: não concluída.")
+                            emit(WriteProgressState.Finished(true, "Gravação concluída.", bytesWritten, verification, snapshot()))
+                        }
+                    }
+                } else {
+                    log("Verificação desativada pelo usuário.")
+                    emit(WriteProgressState.Finished(true, "Gravação concluída. A verificação não foi executada.", bytesWritten, VerificationResult.SKIPPED, snapshot()))
                 }
-                when (verification) {
-                    VerificationResult.PASSED -> emit(
-                        WriteProgressState.Finished(true, "Gravação concluída e verificada com sucesso.", bytesWritten, verification)
-                    )
-                    VerificationResult.FAILED -> emit(
-                        WriteProgressState.Finished(false, "A gravação terminou, mas a verificação falhou: os dados lidos não conferem.", bytesWritten, verification)
-                    )
-                    else -> emit(
-                        WriteProgressState.Finished(true, "Gravação concluída.", bytesWritten, verification)
-                    )
-                }
-            } else {
-                emit(
-                    WriteProgressState.Finished(
-                        true,
-                        "Gravação concluída. A verificação não foi executada.",
-                        bytesWritten,
-                        VerificationResult.SKIPPED
-                    )
-                )
+            } finally {
+                try { client.close() } catch (_: Exception) {}
             }
         } catch (ce: CancellationException) {
-            emit(WriteProgressState.Cancelled)
+            log("Operação cancelada pelo usuário.")
+            emit(WriteProgressState.Cancelled(snapshot()))
             throw ce
         } catch (e: Exception) {
-            emit(WriteProgressState.Error(e.message ?: "Erro desconhecido durante a gravação."))
+            log("Erro: ${e.message}")
+            emit(WriteProgressState.Error(e.message ?: "Erro desconhecido durante a gravação.", snapshot()))
         } finally {
-            try { client.close() } catch (_: Exception) {}
+            try { if (wakeLock.isHeld) wakeLock.release() } catch (_: Exception) {}
         }
     }.flowOn(Dispatchers.IO)
 

@@ -60,18 +60,22 @@ data class UsbMassStorageDevice(
         get() = capacityBytes?.let { formatBytes(it) } ?: "Capacidade desconhecida"
 }
 
+data class WriteLogLine(val timeMs: Long, val message: String)
+
 sealed class WriteProgressState {
     data object Idle : WriteProgressState()
-    data class Preparing(val message: String) : WriteProgressState()
+    data class Preparing(val message: String, val log: List<WriteLogLine> = emptyList()) : WriteProgressState()
     data class Writing(
         val bytesWritten: Long,
         val totalBytes: Long,
-        val bytesPerSecond: Long
+        val bytesPerSecond: Long,
+        val etaSeconds: Long? = null,
+        val log: List<WriteLogLine> = emptyList()
     ) : WriteProgressState() {
         val fraction: Float = if (totalBytes > 0) (bytesWritten.toDouble() / totalBytes).toFloat().coerceIn(0f, 1f) else 0f
         val percent: Int = (fraction * 100).toInt()
     }
-    data class Verifying(val bytesRead: Long, val totalBytes: Long) : WriteProgressState() {
+    data class Verifying(val bytesRead: Long, val totalBytes: Long, val log: List<WriteLogLine> = emptyList()) : WriteProgressState() {
         val fraction: Float = if (totalBytes > 0) (bytesRead.toDouble() / totalBytes).toFloat().coerceIn(0f, 1f) else 0f
         val percent: Int = (fraction * 100).toInt()
     }
@@ -79,10 +83,11 @@ sealed class WriteProgressState {
         val success: Boolean,
         val message: String,
         val bytesWritten: Long,
-        val verification: VerificationResult
+        val verification: VerificationResult,
+        val log: List<WriteLogLine> = emptyList()
     ) : WriteProgressState()
-    data class Error(val message: String) : WriteProgressState()
-    data object Cancelled : WriteProgressState()
+    data class Error(val message: String, val log: List<WriteLogLine> = emptyList()) : WriteProgressState()
+    data class Cancelled(val log: List<WriteLogLine> = emptyList()) : WriteProgressState()
 }
 
 enum class VerificationResult { PASSED, FAILED, SKIPPED, NOT_REQUESTED }

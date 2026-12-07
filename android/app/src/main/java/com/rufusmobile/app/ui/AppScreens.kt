@@ -216,6 +216,12 @@ private fun CreateScreen(
             }
         }
 
+        SectionCard(title = "Modo de gravação", icon = { Icon(Icons.Filled.Memory, null) }) {
+            Text("Modo: Imagem DD (gravação bruta)", fontWeight = FontWeight.Medium)
+            Text("Esquema/FS: preservados da imagem (não há particionamento/formatação no modo DD).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Windows ISO: detecção/aviso apenas; modo Windows completo (UEFI:NTFS/NTFS/WIM split) não implementado.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
         SectionCard(title = "2. Unidade USB", icon = { Icon(Icons.Filled.Usb, null) }) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Dispositivos de armazenamento em massa", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -535,6 +541,15 @@ private fun StatusLine(text: String, ok: Boolean) {
 
 @Composable
 private fun WriteProgressBlock(state: WriteProgressState) {
+    val logs = when (state) {
+        is WriteProgressState.Preparing -> state.log
+        is WriteProgressState.Writing -> state.log
+        is WriteProgressState.Verifying -> state.log
+        is WriteProgressState.Finished -> state.log
+        is WriteProgressState.Error -> state.log
+        is WriteProgressState.Cancelled -> state.log
+        else -> emptyList()
+    }
     when (state) {
         is WriteProgressState.Idle -> { /* nothing */ }
         is WriteProgressState.Preparing -> {
@@ -546,7 +561,8 @@ private fun WriteProgressBlock(state: WriteProgressState) {
             LinearProgressIndicator(progress = { state.fraction }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
             Text("Gravando: ${state.percent}% • ${formatBytes(state.bytesWritten)} / ${formatBytes(state.totalBytes)}", style = MaterialTheme.typography.bodySmall)
-            Text("Velocidade aproximada: ${formatBytes(state.bytesPerSecond)}/s", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val eta = state.etaSeconds?.let { s -> if (s >= 3600) String.format("%dh %02dm", s/3600, (s%3600)/60) else String.format("%dm %02ds", s/60, s%60) }
+            Text("Velocidade: ${formatBytes(state.bytesPerSecond)}/s" + (if (eta != null) " • ETA: $eta" else ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is WriteProgressState.Verifying -> {
             LinearProgressIndicator(progress = { state.fraction }, modifier = Modifier.fillMaxWidth())
@@ -570,6 +586,17 @@ private fun WriteProgressBlock(state: WriteProgressState) {
         }
         is WriteProgressState.Cancelled -> {
             StatusLine("Operação cancelada. A unidade pode estar em estado parcial; grave novamente se necessário.", ok = false)
+        }
+    }
+    if (logs.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text("Log", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(10.dp)) {
+            Column(modifier = Modifier.padding(8.dp)) {
+                logs.takeLast(8).forEach { line ->
+                    Text(line.message, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+            }
         }
     }
 }
