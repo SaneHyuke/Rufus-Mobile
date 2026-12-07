@@ -8,9 +8,16 @@ enum class ImageKind {
     UNKNOWN
 }
 
+enum class WriteMode(val label: String) {
+    DD("DD (imagem bruta)"),
+    FAT32_COPY("FAT32 + copiar arquivos (experimental)")
+}
+
 enum class WriteStrategy {
     /** Raw byte-for-byte write to the device (DD-like). Safe to implement generically. */
     RAW_DD,
+    /** Format FAT32 and copy files (simple ISOs only). */
+    FAT32_COPY,
     /** Not implemented: would require partitioning/filesystem handling (e.g. Windows UEFI:NTFS). */
     UNSUPPORTED_WINDOWS_SPECIAL
 }

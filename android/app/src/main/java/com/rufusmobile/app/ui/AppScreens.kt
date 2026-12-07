@@ -47,6 +47,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -97,7 +98,8 @@ fun MainScreen(
     onClearHistory: () -> Unit,
     onClearStatus: () -> Unit,
     onSetExpectedSha256: (String) -> Unit,
-    onVerifyExpectedHash: () -> Unit
+    onVerifyExpectedHash: () -> Unit,
+    onSetWriteMode: (com.rufusmobile.app.domain.model.WriteMode) -> Unit
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Criar", "Imagens", "Ajustes")
@@ -139,7 +141,7 @@ fun MainScreen(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             when (tab) {
-                0 -> CreateScreen(ui, onPickImage, onComputeHash, onCancelHash, onRefreshDevices, onSelectDevice, onRequestPermission, onRequestWrite, onConfirmWrite, onDismissConfirm, onCancelWrite, onClearStatus)
+                0 -> CreateScreen(ui, onPickImage, onComputeHash, onCancelHash, onRefreshDevices, onSelectDevice, onRequestPermission, onRequestWrite, onConfirmWrite, onDismissConfirm, onCancelWrite, onClearStatus, onSetWriteMode)
                 1 -> ImagesScreen(ui, history, onPickImage, onComputeHash, onCancelHash, onClearHistory, onSetExpectedSha256, onVerifyExpectedHash)
                 2 -> SettingsScreen(settings, onSetSaveHistory, onSetVerifyAfterWrite)
             }
@@ -160,7 +162,8 @@ private fun CreateScreen(
     onConfirmWrite: () -> Unit,
     onDismissConfirm: () -> Unit,
     onCancelWrite: () -> Unit,
-    onClearStatus: () -> Unit
+    onClearStatus: () -> Unit,
+    onSetWriteMode: (com.rufusmobile.app.domain.model.WriteMode) -> Unit
 ) {
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> onPickImage(uri) }
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> onRequestWrite() }
@@ -220,9 +223,24 @@ private fun CreateScreen(
         }
 
         SectionCard(title = "Modo de gravação", icon = { Icon(Icons.Filled.Memory, null) }) {
-            Text("Modo: Imagem DD (gravação bruta)", fontWeight = FontWeight.Medium)
-            Text("Esquema/FS: preservados da imagem (não há particionamento/formatação no modo DD).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Windows ISO: detecção/aviso apenas; modo Windows completo (UEFI:NTFS/NTFS/WIM split) não implementado.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val modes = listOf(com.rufusmobile.app.domain.model.WriteMode.DD, com.rufusmobile.app.domain.model.WriteMode.FAT32_COPY)
+            modes.forEach { mode ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    androidx.compose.material3.RadioButton(selected = ui.writeMode == mode, onClick = { onSetWriteMode(mode) })
+                    Column {
+                        Text(mode.label, fontWeight = if (ui.writeMode == mode) FontWeight.Medium else FontWeight.Normal)
+                        val desc = when (mode) {
+                            com.rufusmobile.app.domain.model.WriteMode.DD -> "Gravação bruta byte a byte. Melhor para ISOs híbridas/imagens de disco."
+                            com.rufusmobile.app.domain.model.WriteMode.FAT32_COPY -> "Experimental: formata FAT32 (MBR) e copia arquivos da ISO. Sem bootloader Windows, nomes 8.3, pode não inicializar."
+                        }
+                        Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (ui.writeMode == com.rufusmobile.app.domain.model.WriteMode.FAT32_COPY) {
+                Spacer(Modifier.height(8.dp))
+                Banner("Modo experimental: não instala bootloader, não suporta Windows/UEFI:NTFS/WIM split e usa nomes 8.3. Use apenas para cópia simples em ISOs não-Windows.", isError = false)
+            }
         }
 
         SectionCard(title = "2. Unidade USB", icon = { Icon(Icons.Filled.Usb, null) }) {

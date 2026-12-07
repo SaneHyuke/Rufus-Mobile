@@ -42,7 +42,8 @@ class MainActivity : ComponentActivity() {
                     onClearHistory = vm::clearHistory,
                     onClearStatus = vm::clearStatus,
                     onSetExpectedSha256 = vm::setExpectedSha256,
-                    onVerifyExpectedHash = vm::verifyExpectedHash
+                    onVerifyExpectedHash = vm::verifyExpectedHash,
+                    onSetWriteMode = vm::setWriteMode
                 )
             }
         }

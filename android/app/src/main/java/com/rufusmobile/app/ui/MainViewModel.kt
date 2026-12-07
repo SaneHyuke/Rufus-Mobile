@@ -37,6 +37,7 @@ data class UiState(
     val isHashing: Boolean = false,
     val hashProgressBytes: Long = 0L,
     val expectedSha256: String = "",
+    val writeMode: com.rufusmobile.app.domain.model.WriteMode = com.rufusmobile.app.domain.model.WriteMode.DD,
     val devices: List<UsbMassStorageDevice> = emptyList(),
     val selectedDeviceId: Int? = null,
     val isRefreshingDevices: Boolean = false,
@@ -292,7 +293,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             imageSizeBytes = img.sizeBytes,
             usbDevice = usb,
             verifyAfterWrite = settings.value.verifyAfterWrite,
-            expectedSha256 = img.sha256
+            expectedSha256 = img.sha256,
+            mode = _ui.value.writeMode
         )
 
         WriteJobHolder.reset()
@@ -318,7 +320,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearStatus() { _ui.update { it.copy(statusMessage = null, errorMessage = null) } }
 
     fun setExpectedSha256(value: String) {
-        _ui.update { it.copy(expectedSha256 = value.filter { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' || c.lowercaseChar() in 'A'..'F' || c == ':' || c == ' ' }.trim()) }
+        _ui.update { it.copy(expectedSha256 = value.filter { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' || c == ':' || c == ' ' }.trim().lowercase()) }
+    }
+
+    fun setWriteMode(mode: com.rufusmobile.app.domain.model.WriteMode) {
+        _ui.update { it.copy(writeMode = mode, errorMessage = null) }
     }
 
     fun verifyExpectedHash() {

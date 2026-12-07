@@ -22,7 +22,8 @@ data class WriteRequest(
     val imageSizeBytes: Long,
     val usbDevice: UsbDevice,
     val verifyAfterWrite: Boolean,
-    val expectedSha256: String?
+    val expectedSha256: String?,
+    val mode: com.rufusmobile.app.domain.model.WriteMode = com.rufusmobile.app.domain.model.WriteMode.DD
 )
 
 data class WriteOutcome(
@@ -45,7 +46,7 @@ class RawImageWriter(private val context: Context) {
 
         try {
             wakeLock.acquire(60 * 60 * 1000L) // safety cap 60 min
-            log("Iniciando: modo gravação bruta (DD).")
+            log("Iniciando: modo ${request.mode.label}.")
             emit(WriteProgressState.Preparing("Abrindo conexão com a unidade USB…", snapshot()))
 
             val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -72,41 +73,74 @@ class RawImageWriter(private val context: Context) {
                 val totalBytes = request.imageSizeBytes
                 log("Tamanho da imagem: ${formatBytesSimple(totalBytes)}")
 
-                emit(WriteProgressState.Preparing("Iniciando gravação bruta (DD). Todos os dados da unidade serão apagados…", snapshot()))
-                val buffer = ByteArray(blockSize * 1024)
                 var bytesWritten = 0L
-                var lba = 0
-                val startMs = System.currentTimeMillis()
-
-                context.contentResolver.openInputStream(request.imageUri).use { raw ->
-                    val input = raw ?: throw IOException("Não foi possível abrir a imagem selecionada.")
-                    while (bytesWritten < totalBytes) {
-                        currentCoroutineContext().ensureActive()
-                        val remaining = (totalBytes - bytesWritten).toInt().coerceAtMost(buffer.size)
-                        val read = readFully(input, buffer, remaining)
-                        if (read <= 0) throw IOException("A imagem terminou antes do esperado.")
-
-                        val toWrite = if (read % blockSize != 0) {
-                            val padded = ((read / blockSize) + 1) * blockSize
-                            for (i in read until padded) buffer[i] = 0
-                            padded
-                        } else read
-
-                        var offset = 0
-                        while (offset < toWrite) {
-                            currentCoroutineContext().ensureActive()
-                            val chunkBlocks = ((toWrite - offset) / blockSize).coerceAtMost(1024)
-                            client.writeBlocks(lba, chunkBlocks, buffer, offset)
-                            val chunkBytes = chunkBlocks * blockSize
-                            offset += chunkBytes
-                            lba += chunkBlocks
+                if (request.mode == com.rufusmobile.app.domain.model.WriteMode.FAT32_COPY) {
+                    emit(WriteProgressState.Preparing("Modo experimental: formatando FAT32 e copiando arquivos (não-Windows)...", snapshot()))
+                    val pfd = context.contentResolver.openFileDescriptor(request.imageUri, "r")
+                        ?: throw IOException("Não foi possível abrir a imagem para leitura aleatória (necessário no modo cópia).")
+                    pfd.use { fd ->
+                        val channel = java.io.FileInputStream(fd.fileDescriptor).channel
+                        val rai = object : RandomAccessInput {
+                            override fun readAt(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
+                                channel.position(position)
+                                var total = 0
+                                while (total < length) {
+                                    val bb = java.nio.ByteBuffer.wrap(buffer, offset + total, length - total)
+                                    val r = channel.read(bb)
+                                    if (r <= 0) break
+                                    total += r
+                                }
+                                return total
+                            }
                         }
+                        val iso = Iso9660Reader(rai)
+                        log("Lendo estrutura ISO9660...")
+                        val entries = iso.readEntries()
+                        log("Entradas encontradas: ${entries.size}")
+                        val copier = Fat32FileCopier(client, rai)
+                        copier.formatAndCopy(entries) { copied, total, name ->
+                            log("Copiando ($copied/$total): $name")
+                            emit(WriteProgressState.Writing(copied.toLong(), total.toLong(), 0, null, snapshot()))
+                        }
+                        bytesWritten = totalBytes
+                    }
+                    log("Cópia FAT32 concluída (modo experimental, sem bootloader Windows).")
+                } else {
+                    emit(WriteProgressState.Preparing("Iniciando gravação bruta (DD). Todos os dados da unidade serão apagados…", snapshot()))
+                    val buffer = ByteArray(blockSize * 1024)
+                    var lba = 0
+                    val startMs = System.currentTimeMillis()
 
-                        bytesWritten += read
-                        val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1)
-                        val bps = (bytesWritten * 1000L / elapsedMs)
-                        val eta = if (bps > 0) ((totalBytes - bytesWritten) / bps) else null
-                        emit(WriteProgressState.Writing(bytesWritten, totalBytes, bps, eta, snapshot()))
+                    context.contentResolver.openInputStream(request.imageUri).use { raw ->
+                        val input = raw ?: throw IOException("Não foi possível abrir a imagem selecionada.")
+                        while (bytesWritten < totalBytes) {
+                            currentCoroutineContext().ensureActive()
+                            val remaining = (totalBytes - bytesWritten).toInt().coerceAtMost(buffer.size)
+                            val read = readFully(input, buffer, remaining)
+                            if (read <= 0) throw IOException("A imagem terminou antes do esperado.")
+
+                            val toWrite = if (read % blockSize != 0) {
+                                val padded = ((read / blockSize) + 1) * blockSize
+                                for (i in read until padded) buffer[i] = 0
+                                padded
+                            } else read
+
+                            var offset = 0
+                            while (offset < toWrite) {
+                                currentCoroutineContext().ensureActive()
+                                val chunkBlocks = ((toWrite - offset) / blockSize).coerceAtMost(1024)
+                                client.writeBlocks(lba, chunkBlocks, buffer, offset)
+                                val chunkBytes = chunkBlocks * blockSize
+                                offset += chunkBytes
+                                lba += chunkBlocks
+                            }
+
+                            bytesWritten += read
+                            val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1)
+                            val bps = (bytesWritten * 1000L / elapsedMs)
+                            val eta = if (bps > 0) ((totalBytes - bytesWritten) / bps) else null
+                            emit(WriteProgressState.Writing(bytesWritten, totalBytes, bps, eta, snapshot()))
+                        }
                     }
                 }
 
@@ -116,7 +150,8 @@ class RawImageWriter(private val context: Context) {
                 log("Sincronização concluída.")
 
                 var verification = VerificationResult.NOT_REQUESTED
-                if (request.verifyAfterWrite) {
+                val canVerifyRaw = request.mode == com.rufusmobile.app.domain.model.WriteMode.DD
+                if (request.verifyAfterWrite && canVerifyRaw) {
                     log("Iniciando verificação...")
                     emit(WriteProgressState.Preparing("Iniciando verificação dos dados gravados…", snapshot()))
                     verification = verify(client, request.imageUri, totalBytes) { readBytes ->
@@ -137,8 +172,9 @@ class RawImageWriter(private val context: Context) {
                         }
                     }
                 } else {
-                    log("Verificação desativada pelo usuário.")
-                    emit(WriteProgressState.Finished(true, "Gravação concluída. A verificação não foi executada.", bytesWritten, VerificationResult.SKIPPED, snapshot()))
+                    val msg = if (!canVerifyRaw) "Cópia concluída (modo FAT32 experimental). Verificação byte-a-byte não se aplica neste modo; boot não garantido." else "Gravação concluída. A verificação não foi executada."
+                    log(if (!canVerifyRaw) "Verificação DD ignorada no modo FAT32." else "Verificação desativada pelo usuário.")
+                    emit(WriteProgressState.Finished(true, msg, bytesWritten, VerificationResult.SKIPPED, snapshot()))
                 }
             } finally {
                 try { client.close() } catch (_: Exception) {}
