@@ -1,0 +1,158 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - "android-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  validate-and-build:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag format and version match
+        shell: bash
+        working-directory: .
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag inválida '$TAG'. Use o padrão android-vX.Y.Z (ex.: android-v1.0.0)."
+            exit 1
+          fi
+          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts)
+          VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' android/app/build.gradle.kts)
+          EXPECTED="android-v${VERSION_NAME}"
+          if [[ "$TAG" != "$EXPECTED" ]]; then
+            echo "::error::A tag '$TAG' não corresponde ao versionName '$VERSION_NAME' (esperado: '$EXPECTED'). Atualize android/app/build.gradle.kts ou crie a tag correta."
+            exit 1
+          fi
+          if [[ -z "$VERSION_CODE" || "$VERSION_CODE" -lt 1 ]]; then
+            echo "::error::versionCode inválido em android/app/build.gradle.kts."
+            exit 1
+          fi
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "Tag validada: $TAG (versionCode=$VERSION_CODE)"
+
+      - name: Validate signing configuration
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!v:-}" ]]; then
+              echo "::error::Secret obrigatório ausente: $v"
+              missing=1
+            fi
+          done
+          if [[ "$missing" -ne 0 ]]; then
+            cat <<'MSG'
+          ::error::Configuração de assinatura ausente. A release não será publicada.
+          Configure os secrets do repositório:
+            - ANDROID_KEYSTORE_BASE64: keystore em base64 (sem commitar o arquivo)
+            - ANDROID_KEYSTORE_PASSWORD: senha do keystore
+            - ANDROID_KEY_ALIAS: alias da chave
+            - ANDROID_KEY_PASSWORD: senha da chave
+          O APK de debug da CI serve apenas para revisão. Não distribua APK assinado com chave de exemplo.
+          MSG
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install required SDK components
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Decode keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/rufus-signing"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/rufus-signing/release.keystore"
+          echo "RUFUS_KEYSTORE_PATH=$RUNNER_TEMP/rufus-signing/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          RUFUS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RUFUS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RUFUS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle :app:assembleRelease --stacktrace
+
+      - name: Collect release APK
+        id: apk
+        shell: bash
+        working-directory: .
+        run: |
+          set -euo pipefail
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
+          if [[ -z "$APK" ]]; then
+            echo "::error::APK de release não encontrado."
+            exit 1
+          fi
+          OUT="rufus-mobile-${VERSION_NAME}+${VERSION_CODE}-release.apk"
+          cp "$APK" "$OUT"
+          echo "name=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Generate checksums
+        shell: bash
+        working-directory: .
+        run: |
+          set -euo pipefail
+          sha256sum "${{ steps.apk.outputs.name }}" > "${{ steps.apk.outputs.name }}.sha256"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Rufus Mobile ${{ env.VERSION_NAME }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            ${{ steps.apk.outputs.name }}
+            ${{ steps.apk.outputs.name }}.sha256
+          body: |
+            ## Rufus Mobile Android ${{ env.VERSION_NAME }}
+
+            APK Android assinado para a tag `${{ github.ref_name }}`.
+
+            ### Avisos
+            - Este app é um projeto comunitário independente e **não é uma versão oficial do Rufus**.
+            - A gravação apaga todos os dados da unidade USB selecionada.
+            - Modo suportado: gravação bruta (DD) para imagens compatíveis. ISOs do Windows podem exigir tratamento especial não implementado.
+            - Verifique o SHA-256 antes de instalar.
