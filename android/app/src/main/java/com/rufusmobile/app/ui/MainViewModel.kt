@@ -36,6 +36,7 @@ data class UiState(
     val isLoadingImage: Boolean = false,
     val isHashing: Boolean = false,
     val hashProgressBytes: Long = 0L,
+    val expectedSha256: String = "",
     val devices: List<UsbMassStorageDevice> = emptyList(),
     val selectedDeviceId: Int? = null,
     val isRefreshingDevices: Boolean = false,
@@ -315,6 +316,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearStatus() { _ui.update { it.copy(statusMessage = null, errorMessage = null) } }
+
+    fun setExpectedSha256(value: String) {
+        _ui.update { it.copy(expectedSha256 = value.filter { c -> c.isDigit() || c.lowercaseChar() in 'a'..'f' || c.lowercaseChar() in 'A'..'F' || c == ':' || c == ' ' }.trim()) }
+    }
+
+    fun verifyExpectedHash() {
+        val img = _ui.value.image ?: return
+        val expected = _ui.value.expectedSha256.lowercase().filter { it.isDigit() || it in 'a'..'f' }
+        val actual = img.sha256?.lowercase()
+        when {
+            expected.isBlank() -> _ui.update { it.copy(errorMessage = "Cole o SHA-256 esperado para comparar.") }
+            actual == null -> _ui.update { it.copy(errorMessage = "Calcule o SHA-256 da imagem antes de comparar.") }
+            expected.length != 64 -> _ui.update { it.copy(errorMessage = "O SHA-256 esperado deve ter 64 caracteres hexadecimais.") }
+            expected == actual -> _ui.update { it.copy(statusMessage = "SHA-256 confere com o valor esperado.", errorMessage = null) }
+            else -> _ui.update { it.copy(errorMessage = "SHA-256 NÃO confere com o valor esperado.") }
+        }
+    }
 
     fun setSaveHistory(enabled: Boolean) { viewModelScope.launch { prefs.setSaveHistory(enabled) } }
     fun setVerifyAfterWrite(enabled: Boolean) { viewModelScope.launch { prefs.setVerifyAfterWrite(enabled) } }

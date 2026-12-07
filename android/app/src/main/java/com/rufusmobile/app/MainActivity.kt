@@ -40,7 +40,9 @@ class MainActivity : ComponentActivity() {
                     onSetSaveHistory = vm::setSaveHistory,
                     onSetVerifyAfterWrite = vm::setVerifyAfterWrite,
                     onClearHistory = vm::clearHistory,
-                    onClearStatus = vm::clearStatus
+                    onClearStatus = vm::clearStatus,
+                    onSetExpectedSha256 = vm::setExpectedSha256,
+                    onVerifyExpectedHash = vm::verifyExpectedHash
                 )
             }
         }

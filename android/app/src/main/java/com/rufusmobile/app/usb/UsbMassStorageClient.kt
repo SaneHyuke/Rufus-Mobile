@@ -196,21 +196,44 @@ class UsbMassStorageClient(
     }
 
     private fun bulkOut(data: ByteArray, length: Int, timeoutMs: Int): Int {
+        val r = connection.bulkTransfer(endpointOut, data, length, timeoutMs)
+        if (r >= 0) return r
+        // one retry for transient USB hiccups
+        try { Thread.sleep(100) } catch (_: InterruptedException) {}
         return connection.bulkTransfer(endpointOut, data, length, timeoutMs)
     }
 
     private fun bulkOutOffset(data: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int {
-        if (offset == 0 && length == data.size) return connection.bulkTransfer(endpointOut, data, length, timeoutMs)
-        val tmp = data.copyOfRange(offset, offset + length)
-        return connection.bulkTransfer(endpointOut, tmp, length, timeoutMs)
+        val r = if (offset == 0 && length == data.size) {
+            connection.bulkTransfer(endpointOut, data, length, timeoutMs)
+        } else {
+            val tmp = data.copyOfRange(offset, offset + length)
+            connection.bulkTransfer(endpointOut, tmp, length, timeoutMs)
+        }
+        if (r >= 0) return r
+        try { Thread.sleep(100) } catch (_: InterruptedException) {}
+        return if (offset == 0 && length == data.size) {
+            connection.bulkTransfer(endpointOut, data, length, timeoutMs)
+        } else {
+            val tmp = data.copyOfRange(offset, offset + length)
+            connection.bulkTransfer(endpointOut, tmp, length, timeoutMs)
+        }
     }
 
     private fun bulkIn(buffer: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int {
-        if (offset == 0) return connection.bulkTransfer(endpointIn, buffer, length, timeoutMs)
-        val tmp = ByteArray(length)
-        val r = connection.bulkTransfer(endpointIn, tmp, length, timeoutMs)
-        if (r > 0) System.arraycopy(tmp, 0, buffer, offset, r)
-        return r
+        val readOnce = { off: Int, len: Int ->
+            if (off == 0) connection.bulkTransfer(endpointIn, buffer, len, timeoutMs)
+            else {
+                val tmp = ByteArray(len)
+                val rr = connection.bulkTransfer(endpointIn, tmp, len, timeoutMs)
+                if (rr > 0) System.arraycopy(tmp, 0, buffer, off, rr)
+                rr
+            }
+        }
+        val r = readOnce(offset, length)
+        if (r >= 0) return r
+        try { Thread.sleep(100) } catch (_: InterruptedException) {}
+        return readOnce(offset, length)
     }
 
     private fun readExactlyIn(buffer: ByteArray, length: Int, timeoutMs: Int): Int {

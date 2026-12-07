@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -94,7 +95,9 @@ fun MainScreen(
     onSetSaveHistory: (Boolean) -> Unit,
     onSetVerifyAfterWrite: (Boolean) -> Unit,
     onClearHistory: () -> Unit,
-    onClearStatus: () -> Unit
+    onClearStatus: () -> Unit,
+    onSetExpectedSha256: (String) -> Unit,
+    onVerifyExpectedHash: () -> Unit
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Criar", "Imagens", "Ajustes")
@@ -137,7 +140,7 @@ fun MainScreen(
         ) {
             when (tab) {
                 0 -> CreateScreen(ui, onPickImage, onComputeHash, onCancelHash, onRefreshDevices, onSelectDevice, onRequestPermission, onRequestWrite, onConfirmWrite, onDismissConfirm, onCancelWrite, onClearStatus)
-                1 -> ImagesScreen(ui, history, onPickImage, onComputeHash, onCancelHash, onClearHistory)
+                1 -> ImagesScreen(ui, history, onPickImage, onComputeHash, onCancelHash, onClearHistory, onSetExpectedSha256, onVerifyExpectedHash)
                 2 -> SettingsScreen(settings, onSetSaveHistory, onSetVerifyAfterWrite)
             }
         }
@@ -333,7 +336,9 @@ private fun ImagesScreen(
     onPickImage: (android.net.Uri?) -> Unit,
     onComputeHash: () -> Unit,
     onCancelHash: () -> Unit,
-    onClearHistory: () -> Unit
+    onClearHistory: () -> Unit,
+    onSetExpectedSha256: (String) -> Unit,
+    onVerifyExpectedHash: () -> Unit
 ) {
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> onPickImage(uri) }
     Column(
@@ -371,6 +376,16 @@ private fun ImagesScreen(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text("${formatBytes(ui.hashProgressBytes)} lidos", style = MaterialTheme.typography.bodySmall)
                 }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = ui.expectedSha256,
+                    onValueChange = onSetExpectedSha256,
+                    label = { Text("SHA-256 esperado (opcional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onVerifyExpectedHash, enabled = ui.image != null) { Text("Comparar hash") }
             }
         }
 
