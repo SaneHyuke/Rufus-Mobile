@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "android-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release (opcional; padrão: android-v<versionName> do build.gradle.kts)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -25,11 +31,21 @@ jobs:
           fetch-depth: 0
 
       - name: Validate tag format and version match
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
         shell: bash
         working-directory: .
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
+          VERSION_NAME_PROJ=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts)
+          if [[ -n "${TAG_INPUT:-}" ]]; then
+            TAG="$TAG_INPUT"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="android-v${VERSION_NAME_PROJ}"
+            echo "::notice::Execução manual (workflow_dispatch) a partir de '${GITHUB_REF_NAME}'. Tag derivada da versão do projeto: $TAG"
+          fi
           if [[ ! "$TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Tag inválida '$TAG'. Use o padrão android-vX.Y.Z (ex.: android-v1.0.0)."
             exit 1
@@ -47,6 +63,7 @@ jobs:
           fi
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           echo "Tag validada: $TAG (versionCode=$VERSION_CODE)"
 
       - name: Check signing configuration
@@ -176,6 +193,7 @@ jobs:
         if: steps.signing.outputs.configured == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
           name: BootForge ${{ env.VERSION_NAME }}
           generate_release_notes: true
           draft: false
