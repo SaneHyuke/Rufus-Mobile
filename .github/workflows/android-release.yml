@@ -117,16 +117,16 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p "$RUNNER_TEMP/rufus-signing"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/rufus-signing/release.keystore"
-          echo "RUFUS_KEYSTORE_PATH=$RUNNER_TEMP/rufus-signing/release.keystore" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bootforge-signing"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bootforge-signing/release.keystore"
+          echo "BOOTFORGE_KEYSTORE_PATH=$RUNNER_TEMP/bootforge-signing/release.keystore" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
         if: steps.signing.outputs.configured == 'true'
         env:
-          RUFUS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          RUFUS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          RUFUS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          BOOTFORGE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BOOTFORGE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          BOOTFORGE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
 
       - name: Build unsigned release APK (not for distribution)
@@ -147,9 +147,9 @@ jobs:
             exit 1
           fi
           if [[ "${{ steps.signing.outputs.configured }}" == "true" ]]; then
-            OUT="rufus-mobile-${VERSION_NAME}+${VERSION_CODE}-release-signed.apk"
+            OUT="bootforge-${VERSION_NAME}+${VERSION_CODE}-release-signed.apk"
           else
-            OUT="rufus-mobile-${VERSION_NAME}+${VERSION_CODE}-release-UNSIGNED-NOT-FOR-DISTRIBUTION.apk"
+            OUT="bootforge-${VERSION_NAME}+${VERSION_CODE}-release-UNSIGNED-NOT-FOR-DISTRIBUTION.apk"
           fi
           cp "$APK" "$OUT"
           echo "name=$OUT" >> "$GITHUB_OUTPUT"
@@ -176,7 +176,7 @@ jobs:
         if: steps.signing.outputs.configured == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          name: Rufus Mobile ${{ env.VERSION_NAME }}
+          name: BootForge ${{ env.VERSION_NAME }}
           generate_release_notes: true
           draft: false
           prerelease: false
@@ -185,7 +185,7 @@ jobs:
             ${{ steps.apk.outputs.name }}
             ${{ steps.apk.outputs.name }}.sha256
           body: |
-            ## Rufus Mobile Android ${{ env.VERSION_NAME }}
+            ## BootForge Android ${{ env.VERSION_NAME }}
 
             APK Android assinado para a tag `${{ github.ref_name }}`.
 

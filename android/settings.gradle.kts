@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "RufusMobile"
+rootProject.name = "BootForge"
 include(":app")

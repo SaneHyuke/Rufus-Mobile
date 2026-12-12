@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.rufusmobile.app"
+    namespace = "com.bootforge.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.rufusmobile.app"
+        applicationId = "com.bootforge.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -23,19 +23,19 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("RUFUS_KEYSTORE_PATH")
+            val keystorePath = System.getenv("BOOTFORGE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("RUFUS_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("RUFUS_KEY_ALIAS")
-                keyPassword = System.getenv("RUFUS_KEY_PASSWORD")
+                storePassword = System.getenv("BOOTFORGE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("BOOTFORGE_KEY_ALIAS")
+                keyPassword = System.getenv("BOOTFORGE_KEY_PASSWORD")
             }
         }
     }
 
     buildTypes {
         release {
-            val keystorePath = System.getenv("RUFUS_KEYSTORE_PATH")
+            val keystorePath = System.getenv("BOOTFORGE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }

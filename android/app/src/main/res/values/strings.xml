@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Rufus Mobile</string>
+    <string name="app_name">BootForge</string>
     <string name="app_tagline">Prepare unidades USB inicializáveis com clareza.</string>
     <string name="nav_create">Criar</string>
     <string name="nav_images">Imagens</string>
@@ -32,7 +32,7 @@
     <string name="settings_verify_after_write">Verificar após gravar</string>
     <string name="settings_verify_after_write_desc">Lê os dados gravados e compara com a imagem. Demora mais, mas aumenta a confiança.</string>
     <string name="settings_about">Sobre</string>
-    <string name="settings_about_desc">Rufus Mobile é um projeto comunitário independente para preparar unidades USB no Android. Não é uma versão oficial do Rufus. O código do Rufus desktop é licenciado sob GPLv3; consulte LICENSE.txt no repositório de origem antes de redistribuir código derivado.</string>
+    <string name="settings_about_desc">BootForge é um projeto comunitário independente para preparar unidades USB no Android. Não é uma versão oficial do Rufus. O código do Rufus desktop é licenciado sob GPLv3; consulte LICENSE.txt no repositório de origem antes de redistribuir código derivado.</string>
     <string name="settings_limitations">Limitações importantes</string>
     <string name="settings_limitations_desc">• Requer Android com suporte a USB Host/OTG e um adaptador compatível.\n• A gravação usa acesso USB direto (mass storage). Não requer root, mas nem todo aparelho/controlador é compatível.\n• Modo suportado com segurança: gravação bruta (DD) de imagens compatíveis, como ISO híbridas e imagens de disco.\n• ISOs do Windows podem exigir particionamento/UEFI:NTFS especial. Se esse tratamento não estiver disponível, o app não declarará a unidade inicializável.\n• Todos os dados da unidade selecionada são apagados ao gravar.</string>
     <string name="unknown">Desconhecido</string>
